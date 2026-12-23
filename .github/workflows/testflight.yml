@@ -5,7 +5,7 @@ permissions:
 concurrency: testflight
 jobs:
   upload:
-    runs-on: macos-26 # App Store Connect принимает только сборки с SDK iOS 26 и новее
+    runs-on: macos-26-intel # App Store Connect принимает только сборки с SDK iOS 26 и новее
     timeout-minutes: 45
     env:
       KEY_ID: ${{ secrets.ASC_KEY_ID }}
