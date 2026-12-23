@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { G = 36, GG = G * G, CELL = 16, MAX_BLOBS = 260 };
+enum { G = 36, GG = G * G, CELL = 16, MAX_BLOBS = 400 };
 static const double EXT = 2.3; // полуразмер сетки силуэта в среднеквадратичных радиусах
 static const double PI = 3.14159265358979323846;
 
@@ -16,10 +16,11 @@ struct fc_engine { Template *t; int n; };
 typedef struct {
     int *pts, n, x0, y0, bw, bh;
     float s, score, holes, rgb[3];
+    float edge, step; // доля контура, где видна граница, и средний перепад цвета на нём
     uint8_t *mask, *sil;
     Moments m; Axes ax;
 } Blob;
-typedef struct { Blob *b; int n, cap; } Blobs;
+typedef struct { Blob *b; int n, cap; float *P[3]; } Blobs; // P: яркость и два цветовых канала
 
 static double clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static int mini(int a, int b) { return a < b ? a : b; }
@@ -225,6 +226,88 @@ static uint8_t *closeR(uint8_t *m, int w, int h, int r) { // расширить 
 
 static void freeBlob(Blob *b) { free(b->pts); free(b->mask); free(b->sil); }
 
+static void addBlob(Blobs *out, const int *pts, int n, int w, int h, float s) {
+    int x0 = w, x1 = 0, y0 = h, y1 = 0;
+    for (int k = 0; k < n; k++) {
+        int x = pts[k] % w, y = pts[k] / w;
+        x0 = mini(x0, x); x1 = maxi(x1, x); y0 = mini(y0, y); y1 = maxi(y1, y);
+    }
+    if (n < 28 || n > w * h * .2 || x0 < 3 || y0 < 3 || x1 > w - 4 || y1 > h - 4) return;
+    if (out->n == out->cap) { out->cap = out->cap ? out->cap * 2 : 128; out->b = realloc(out->b, sizeof(Blob) * out->cap); }
+    Blob b; memset(&b, 0, sizeof b);
+    b.pts = malloc(sizeof(int) * n); memcpy(b.pts, pts, sizeof(int) * n);
+    b.n = n; b.x0 = x0; b.y0 = y0; b.bw = x1 - x0 + 1; b.bh = y1 - y0 + 1; b.s = s;
+    out->b[out->n++] = b;
+}
+static int rootOf(int *up, int i) { while (up[i] != i) { up[i] = up[up[i]]; i = up[i]; } return i; }
+// Области темнее (или светлее) окружения, площадь которых почти не меняется при сдвиге порога.
+// Находит предмет там, где фон пёстрый и сравнивать с его медианой бесполезно: на ладони, на ткани.
+// p — канал 0…255 вдвое меньше кадра W×H.
+static void levelBlobs(Blobs *out, const uint8_t *p, int W, int H) {
+    enum { STEP = 6, LEAST = 10 };
+    int w = W / 2, h = H / 2, N = w * h, *order = malloc(sizeof(int) * N), *up = malloc(sizeof(int) * N), *area = malloc(sizeof(int) * N);
+    int *last = malloc(sizeof(int) * N), *done = malloc(sizeof(int) * N), *live = malloc(sizeof(int) * N);
+    int *st = malloc(sizeof(int) * N), *pts = malloc(sizeof(int) * N * 4);
+    uint8_t *v = malloc(N), *seen = calloc(N, 1);
+    const int nb[4] = { -1, 1, -w, w };
+    for (int light = 0; light < 2; light++) {
+        int start[257] = { 0 }, at[256], lives = 0;
+        for (int i = 0; i < N; i++) { v[i] = light ? 255 - p[i] : p[i]; start[v[i] + 1]++; up[i] = -1; }
+        for (int g = 0; g < 256; g++) start[g + 1] += start[g];
+        memcpy(at, start, sizeof at);
+        for (int i = 0; i < N; i++) order[at[v[i]]++] = i;
+        for (int t = STEP - 1, k = 0; t < 256; t += STEP) { // порог растёт, области растут и сливаются
+            for (int to = start[t + 1]; k < to; k++) {
+                int i = order[k], x = i % w, r = i;
+                up[i] = i; area[i] = 1; last[i] = done[i] = 0;
+                for (int j = 0; j < 4; j++) {
+                    int q = i + nb[j];
+                    if (q < 0 || q >= N || (j == 0 && !x) || (j == 1 && x == w - 1) || up[q] < 0) continue;
+                    q = rootOf(up, q);
+                    if (q == r) continue;
+                    if (area[q] > area[r]) { int c = q; q = r; r = c; }
+                    up[q] = r;
+                    if (area[r] < LEAST && area[r] + area[q] >= LEAST) live[lives++] = r;
+                    area[r] += area[q];
+                }
+            }
+            int kept = 0;
+            for (int l = 0; l < lives; l++) {
+                int r = live[l], a = area[r];
+                if (up[r] != r) continue;
+                live[kept++] = r;
+                if (a < N * .1 && last[r] && a < last[r] * 1.25 && a > done[r] * 1.25) {
+                    int n = 0, top = 0;
+                    done[r] = a; st[top++] = r; seen[r] = 1;
+                    while (top) {
+                        int i = st[--top], x = i % w, f = i / w * 2 * W + x * 2;
+                        pts[n++] = f; pts[n++] = f + 1; pts[n++] = f + W; pts[n++] = f + W + 1;
+                        for (int j = 0; j < 4; j++) {
+                            int q = i + nb[j];
+                            if (q < 0 || q >= N || (j == 0 && !x) || (j == 1 && x == w - 1) || seen[q] || v[q] > t) continue;
+                            seen[q] = 1; st[top++] = q;
+                        }
+                    }
+                    for (int i = 0; i < n; i += 4) seen[pts[i] / W / 2 * w + pts[i] % W / 2] = 0;
+                    addBlob(out, pts, n, W, H, 0);
+                }
+                last[r] = a;
+            }
+            lives = kept;
+        }
+    }
+    free(order); free(up); free(area); free(last); free(done); free(live); free(st); free(pts); free(v); free(seen);
+}
+static uint8_t *halfBytes(const float *p, int w, int h, float k) { // канал вдвое меньше, ноль — 128
+    int sw = w / 2, sh = h / 2; uint8_t *o = malloc(sw * sh);
+    for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
+        const float *q = p + 2 * y * w + 2 * x;
+        float v = (q[0] + q[1] + q[w] + q[w + 1]) / 4 * k + 128;
+        o[y * sw + x] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+    }
+    return o;
+}
+
 static Blobs findBlobs(const uint8_t *px, int w, int h, float sens) {
     int N = w * h, gw = (w + CELL - 1) / CELL, gh = (h + CELL - 1) / CELL;
     float *P[3], *cells[3];
@@ -234,7 +317,7 @@ static Blobs findBlobs(const uint8_t *px, int w, int h, float sens) {
         P[0][i] = (r + 2 * g + b) / 4; P[1][i] = r - g; P[2][i] = (r + g) / 2 - b;
     }
     for (int k = 0; k < 3; k++) { P[k] = blurPlane(P[k], w, h); cells[k] = cellMedian(P[k], w, h, gw, gh); }
-    Blobs out = { NULL, 0, 0 };
+    Blobs out = { NULL, 0, 0, { P[0], P[1], P[2] } };
     float *D = malloc(sizeof(float) * N);
     int *st = malloc(sizeof(int) * N), *pts = malloc(sizeof(int) * N);
     // {порог, радиус}: > 0 склеивает части, разрезанные бликом; < 0 отрезает тонкие линии (швы плитки)
@@ -263,27 +346,56 @@ static Blobs findBlobs(const uint8_t *px, int w, int h, float sens) {
             }
             const int nb[8] = { -1, 1, -w, w, -w - 1, -w + 1, w - 1, w + 1 };
             for (int s = 0; s < N; s++) if (m[s] == 1) {
-                int n = 0, top = 0, x0 = w, x1 = 0, y0 = h, y1 = 0; double sum = 0;
+                int n = 0, top = 0; double sum = 0;
                 m[s] = 2; st[top++] = s;
                 while (top) {
                     int i = st[--top], x = i % w, y = i / w;
                     pts[n++] = i; sum += D[i];
-                    x0 = mini(x0, x); x1 = maxi(x1, x); y0 = mini(y0, y); y1 = maxi(y1, y);
                     if (x > 0 && x < w - 1 && y > 0 && y < h - 1) for (int k = 0; k < 8; k++) if (m[i + nb[k]] == 1) { m[i + nb[k]] = 2; st[top++] = i + nb[k]; }
                 }
-                if (n < 28 || n > N * .2 || x0 < 3 || y0 < 3 || x1 > w - 4 || y1 > h - 4) continue;
-                if (out.n == out.cap) { out.cap = out.cap ? out.cap * 2 : 128; out.b = realloc(out.b, sizeof(Blob) * out.cap); }
-                Blob b; memset(&b, 0, sizeof b);
-                b.pts = malloc(sizeof(int) * n); memcpy(b.pts, pts, sizeof(int) * n);
-                b.n = n; b.x0 = x0; b.y0 = y0; b.bw = x1 - x0 + 1; b.bh = y1 - y0 + 1; b.s = (float)(sum / n);
-                out.b[out.n++] = b;
+                addBlob(&out, pts, n, w, h, (float)(sum / n));
             }
             free(m);
         }
     }
-    for (int k = 0; k < 3; k++) { free(P[k]); free(cells[k]); }
+    for (int k = 0; k < 3; k++) free(cells[k]);
+    // Цвет сам по себе и делённый на яркость: во втором тень на ладони не сливается с чёрным предметом
+    for (int k = 1; k < 3; k++) for (int even = 0; even < 2; even++) {
+        if (even) for (int i = 0; i < N; i++) D[i] = P[k][i] / (P[0][i] + 40);
+        uint8_t *half = halfBytes(even ? D : P[k], w, h, even ? 180 : 2);
+        levelBlobs(&out, half, w, h);
+        free(half);
+    }
     free(D); free(st); free(pts);
     return out;
+}
+static void freeBlobs(Blobs *a) {
+    for (int i = 0; i < a->n; i++) freeBlob(&a->b[i]);
+    free(a->b);
+    for (int k = 0; k < 3; k++) free(a->P[k]);
+}
+// Сравнивает цвет по обе стороны контура: у предмета граница видна почти везде, у случайного пятна — местами
+static void measureEdge(Blob *b, float *const *P, int w, int h, float sens) {
+    enum { SEEN = 11 };
+    const uint8_t *s = b->sil; int bw = b->bw, bh = b->bh, all = 0, good = 0; double sum = 0;
+    for (int y = 0, i = 0; y < bh; y++) for (int x = 0; x < bw; x++, i++) {
+        if (!s[i] || (x && y && x < bw - 1 && y < bh - 1 && s[i - 1] && s[i + 1] && s[i - bw] && s[i + bw])) continue;
+        float nx = 0, ny = 0; // наружу
+        for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) {
+            int u = x + k, v = y + j;
+            if (u < 0 || v < 0 || u >= bw || v >= bh || !s[v * bw + u]) { nx += k; ny += j; }
+        }
+        float l = sqrtf(nx * nx + ny * ny), k = l > 0 ? 2.5f / l : 0; nx *= k; ny *= k;
+        int ax = b->x0 + x, ay = b->y0 + y;
+        int ix = maxi(0, mini(w - 1, (int)floorf(ax - nx * .6f + .5f))), iy = maxi(0, mini(h - 1, (int)floorf(ay - ny * .6f + .5f)));
+        int ox = maxi(0, mini(w - 1, (int)floorf(ax + nx + .5f))), oy = maxi(0, mini(h - 1, (int)floorf(ay + ny + .5f)));
+        float d[3];
+        for (int j = 0; j < 3; j++) d[j] = P[j][iy * w + ix] - P[j][oy * w + ox];
+        float e = sqrtf(d[0] * d[0] + 1.5f * (d[1] * d[1] + d[2] * d[2]));
+        all++; good += e > SEEN; sum += e;
+    }
+    b->edge = all ? (float)good / all : 0; b->step = all ? (float)(sum / all) : 0;
+    if (b->s <= 0) b->s = b->step / (SEEN * sens);
 }
 static void describe(Blob *b, const uint8_t *px, int w) {
     double c[3] = { 0, 0, 0 };
@@ -328,6 +440,8 @@ static double colourFit(const float *c, fc_colour want, const float *ref) {
     }
 }
 static float scoreBlob(const Blob *b, const fc_engine *e, fc_colour colour, const float *ref) {
+    double rim = clamp01((b->edge - .4) / .4);
+    if (rim <= 0) return 0;
     double r = b->ax.rms, C = cos(b->ax.ang) * r, S = sin(b->ax.ang) * r, best = 0;
     float ga[GG], gr[GG]; bool ha = false, hr = false;
     for (int i = 0; i < e->n; i++) {
@@ -342,10 +456,10 @@ static float scoreBlob(const Blob *b, const fc_engine *e, fc_colour colour, cons
             if (q > best) best = q;
         }
     }
-    return (float)(best * (.7 + .3 * clamp01((b->s - 1) / 2.2)) * (.35 + .65 * colourFit(b->rgb, colour, ref)));
+    return (float)(best * (.7 + .3 * clamp01((b->s - 1) / 2.2)) * (.35 + .65 * colourFit(b->rgb, colour, ref)) * rim);
 }
 static int byContrast(const void *p, const void *q) {
-    const Blob *a = p, *b = q; double x = a->s * sqrt(a->n), y = b->s * sqrt(b->n);
+    const Blob *a = p, *b = q; double x = a->s * sqrt(a->n) * a->edge, y = b->s * sqrt(b->n) * b->edge;
     return x > y ? -1 : x < y;
 }
 static int byScore(const void *p, const void *q) {
@@ -356,9 +470,10 @@ static int byScore(const void *p, const void *q) {
 int fc_detect(fc_engine *e, const uint8_t *rgba, int w, int h, float sens, fc_colour colour, const float *ref, fc_found *found, float *line) {
     if (!e || !e->n || w < 32 || h < 32) return 0;
     Blobs all = findBlobs(rgba, w, h, sens);
+    for (int i = 0; i < all.n; i++) { describe(&all.b[i], rgba, w); measureEdge(&all.b[i], all.P, w, h, sens); }
     if (all.n) qsort(all.b, all.n, sizeof(Blob), byContrast);
     int n = mini(all.n, MAX_BLOBS), kept = 0, lines = 0, keep[FC_MAX_FOUND];
-    for (int i = 0; i < n; i++) { describe(&all.b[i], rgba, w); all.b[i].score = scoreBlob(&all.b[i], e, colour, ref); }
+    for (int i = 0; i < n; i++) all.b[i].score = scoreBlob(&all.b[i], e, colour, ref);
     if (n) qsort(all.b, n, sizeof(Blob), byScore);
     for (int i = 0; i < n && kept < FC_MAX_FOUND; i++) {
         const Blob *b = &all.b[i];
@@ -382,8 +497,7 @@ int fc_detect(fc_engine *e, const uint8_t *rgba, int w, int h, float sens, fc_co
         }
         keep[kept++] = i;
     }
-    for (int i = 0; i < all.n; i++) freeBlob(&all.b[i]);
-    free(all.b);
+    freeBlobs(&all);
     return kept;
 }
 
@@ -392,21 +506,23 @@ uint8_t *fc_pick(const uint8_t *rgba, int w, int h, float x, float y, int *maskW
     Blobs all = findBlobs(rgba, w, h, 1);
     int best = -1; double bv = 0;
     for (int i = 0; i < all.n; i++) {
-        const Blob *b = &all.b[i];
+        Blob *b = &all.b[i];
         double dx = fmax(fmax(b->x0 - x, 0), x - b->x0 - b->bw), dy = fmax(fmax(b->y0 - y, 0), y - b->y0 - b->bh), d = sqrt(dx * dx + dy * dy);
         if (d > 14) continue;
-        double v = b->s * pow(b->n, .35) / (1 + d / 5);
+        describe(b, rgba, w); measureEdge(b, all.P, w, h, 1);
+        int tx = (int)x - b->x0, ty = (int)y - b->y0;
+        bool on = tx >= 0 && ty >= 0 && tx < b->bw && ty < b->bh && b->sil[ty * b->bw + tx];
+        // Чёткая граница важнее размера: иначе вместо предмета на ладони выигрывает вся ладонь
+        double v = fmin(b->step, 80) * pow(b->edge, 3) * pow(b->n, .3) * (on ? 1 : .35) / (1 + d / 5);
         if (v > bv) { bv = v; best = i; }
     }
     uint8_t *out = NULL;
     if (best >= 0) {
         Blob *b = &all.b[best];
-        describe(b, rgba, w);
         out = b->mask; b->mask = NULL;
         *maskW = b->bw; *maskH = b->bh; memcpy(rgb, b->rgb, sizeof(float) * 3);
     }
-    for (int i = 0; i < all.n; i++) freeBlob(&all.b[i]);
-    free(all.b);
+    freeBlobs(&all);
     return out;
 }
 void fc_free(void *p) { free(p); }

@@ -154,7 +154,9 @@ final class FinderModel: ObservableObject {
         let useSample = itemID == Self.sampleID && colour == .any && sample != nil
         let core = useSample ? FC_SAMPLE : colour.core
         let rgb = sample?.rgb ?? [0, 0, 0]
-        let sens = Float(pow(2, (0.5 - sensitivity) * 2.5)), threshold = 0.74 - 0.44 * sensitivity
+        let sens = Float(pow(2, (0.5 - sensitivity) * 2.5))
+        // Ниже 0.46 на экран попадают уже случайные пятна
+        let threshold = sensitivity < 0.5 ? 0.74 - 0.44 * sensitivity : 0.58 - 0.12 * sensitivity
         let aspect: CGFloat? = source == .photo ? nil : viewAspect
         camera.queue.async {
             scanner.sensitivity = sens
