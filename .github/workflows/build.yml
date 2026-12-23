@@ -18,7 +18,8 @@ jobs:
       - name: Упаковка
         run: |
           mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Finder.app Payload/
+          cp -R build/Build/Products/Release-iphoneos/Gtir.app Payload/
+          plutil -p Payload/Gtir.app/Info.plist | grep -E "CFBundle(Name|DisplayName|Identifier)"
           zip -qry Finder.ipa Payload
       - uses: actions/upload-artifact@v4
         with:

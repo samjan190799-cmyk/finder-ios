@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "0F9E0CE8D38D57D5257A7C6F"
-               BuildableName = "Finder.app"
+               BuildableName = "Gtir.app"
                BlueprintName = "Finder"
                ReferencedContainer = "container:Finder.xcodeproj">
             </BuildableReference>
