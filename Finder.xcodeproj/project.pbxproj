@@ -10,6 +10,7 @@
 		23BB3F422465FE0CE47ACB45 /* FinderModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A23A4CA2DA6CA420B32DAE23 /* FinderModel.swift */; };
 		5CBBFB4CE790D078B91727AF /* FinderCore.c in Sources */ = {isa = PBXBuildFile; fileRef = 9DE4780741D00388831768A0 /* FinderCore.c */; };
 		8E93E9E9F0A5EBB313D448AC /* FinderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 788EA2C5F3CC4803F3CBC649 /* FinderApp.swift */; };
+		930DBA826A2B956081B7C4FB /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 131BA2190FDE3E3502A766B8 /* PrivacyInfo.xcprivacy */; };
 		98A432ED5BD188CE2C02219F /* Scanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 964381877B2D0493DAF124A5 /* Scanner.swift */; };
 		9F421742D8B1B85B004604AF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2642BAAC1B2EBB01E211E31B /* Assets.xcassets */; };
 		BCA3D4E74DA89C7122954BAC /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A765658CF0E74DDDCF7E8EEA /* ContentView.swift */; };
@@ -20,6 +21,7 @@
 
 /* Begin PBXFileReference section */
 		05A3BBE9B3D232FB662A0362 /* FinderCore.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = FinderCore.h; sourceTree = "<group>"; };
+		131BA2190FDE3E3502A766B8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		2642BAAC1B2EBB01E211E31B /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		3F89EBA6B079D8CB629FDE31 /* Finder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Finder.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B1D3CC66F1574F6BBD9A47D /* Camera.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Camera.swift; sourceTree = "<group>"; };
@@ -66,6 +68,7 @@
 				A23A4CA2DA6CA420B32DAE23 /* FinderModel.swift */,
 				964381877B2D0493DAF124A5 /* Scanner.swift */,
 				B08229D825A34B53F37E13AD /* Shapes.swift */,
+				131BA2190FDE3E3502A766B8 /* PrivacyInfo.xcprivacy */,
 			);
 			name = Finder;
 			path = Finder;
@@ -134,6 +137,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9F421742D8B1B85B004604AF /* Assets.xcassets in Resources */,
+				930DBA826A2B956081B7C4FB /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -223,6 +227,7 @@
 				GCC_OPTIMIZATION_LEVEL = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Искатель";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Камера нужна, чтобы искать потерянный предмет. Изображение не покидает телефон.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -311,6 +316,7 @@
 				GCC_OPTIMIZATION_LEVEL = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Искатель";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Камера нужна, чтобы искать потерянный предмет. Изображение не покидает телефон.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

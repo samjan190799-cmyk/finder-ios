@@ -1,0 +1,49 @@
+name: Отправка в TestFlight
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: testflight
+jobs:
+  upload:
+    runs-on: macos-26 # App Store Connect принимает только сборки с SDK iOS 26 и новее
+    timeout-minutes: 45
+    env:
+      KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ключ App Store Connect
+        env:
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          for v in KEY_ID ISSUER_ID TEAM_ID KEY_P8; do
+            if [ -z "${!v}" ]; then echo "::error::Не заполнен секрет для $v (см. README)"; exit 1; fi
+          done
+          umask 077
+          printf '%s\n' "$KEY_P8" > "$RUNNER_TEMP/key.p8"
+      - name: Архив
+        run: |
+          set -o pipefail
+          xcodebuild -project Finder.xcodeproj -scheme Finder -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Finder.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }}.${{ github.run_attempt }} archive | tail -n 200
+      - name: Подпись и отправка
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Finder.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/key.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+      - name: Удаление ключа
+        if: always()
+        run: rm -f "$RUNNER_TEMP/key.p8"
